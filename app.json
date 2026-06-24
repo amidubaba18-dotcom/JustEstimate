@@ -34,7 +34,9 @@
             "imageWidth": 76
           }
         }
-      ]
+      ],
+      "expo-sharing",
+      "@react-native-voice/voice"
     ],
     "experiments": {
       "typedRoutes": true,
