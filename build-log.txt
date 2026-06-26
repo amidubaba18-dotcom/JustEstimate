@@ -1,0 +1,57 @@
+﻿node.exe : - Fetching the buildΓÇª\ Fetching the buildΓÇª| Fetching the buildΓÇª/ Fetching the 
+buildΓÇªΓ£ö Found a matching build for the project @amidu/EstimatePro
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (- Fetching the ...idu/EstimatePro:String) [], RemoteExcept 
+   ion
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+{
+  "id": "21d689ac-30ae-467a-8f61-57a952554127",
+  "status": "ERRORED",
+  "platform": "ANDROID",
+  "error": {
+    "errorCode": "EAS_BUILD_UNKNOWN_GRADLE_ERROR",
+    "message": "Gradle build failed with unknown error. See logs for the \"Run gradlew\" phase for more information."
+  },
+  "artifacts": {},
+  "fingerprint": {
+    "id": "019efb9a-6031-7bc3-ad88-90d71d437a58",
+    "hash": "3a4648af37351637b1c1b6c24dbfd358e4906aa9"
+  },
+  "initiatingActor": {
+    "id": "0ee651a6-6a79-4d73-a1a6-698e47b1039f",
+    "displayName": "amidu"
+  },
+  "logFiles": [
+    "https://storage.googleapis.com/eas-workflows-production/logs/8d913e25-faac-4991-8ed6-41ea7b80984c/21d689ac-30ae-467a-8f61-57a952554127/2026-06-24T21%3A47%3A48Z-ba13e8af-61f7-4024-a781-6aab0f2f330a.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=www-production%40exponentjs.iam.gserviceaccount.com%2F20260626%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20260626T175557Z&X-Goog-Expires=900&X-Goog-SignedHeaders=host&X-Goog-Signature=13ad30fdce344e1cfe3b83cd1a31a81daae0a9a02c32485cded5354fa7a5da36d835ccd56d7ecd1dcc450c5ed7d30200b7c4faae6f3a331426ec6e43eae9b2f3bfa2cbcf761081d528797c9d9fba815140b256b054e90713e6719432888783083e020d497c9474086c03fe29044f9c18a0554e40ee22e4f63cb3395e8f5ae44b3dbe52d94cc0061c44f56615dc6e08c6cb5636f34967f65b7931a58079f8bad4446478f7f2252c9789b7f663f236dd5eb7598a78ac5af25af89dc1712665b1551aa34085950fcf2edd7d84e1837d42060f4a0cfc94554d56e68f5bcb60e542dc70370d14c091e8d0ef4a2f37fda61b78a4092bc41472980e230b0c5a95303f2d"
+  ],
+  "project": {
+    "id": "8d913e25-faac-4991-8ed6-41ea7b80984c",
+    "name": "EstimatePro",
+    "slug": "EstimatePro",
+    "ownerAccount": {
+      "id": "669bc1f9-44fc-4955-8d44-7b4b8872ce7a",
+      "name": "amidu"
+    }
+  },
+  "distribution": "INTERNAL",
+  "buildProfile": "preview",
+  "sdkVersion": "56.0.0",
+  "appVersion": "1.0.0",
+  "appBuildVersion": "1",
+  "gitCommitHash": "47f385a511cf354d8b4cd2ebf777e5a007d84ed2",
+  "gitCommitMessage": "Initial Comiit",
+  "priority": "NORMAL_PLUS",
+  "createdAt": "2026-06-24T21:47:38.889Z",
+  "updatedAt": "2026-06-25T01:01:09.516Z",
+  "completedAt": "2026-06-24T21:50:46.212Z",
+  "expirationDate": "2026-07-08T21:47:38.921Z",
+  "isForIosSimulator": false,
+  "metrics": {
+    "buildWaitTime": 5352,
+    "buildQueueTime": 8422,
+    "buildDuration": 173549
+  }
+}

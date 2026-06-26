@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons'
 import { useEffect, useState } from 'react'
-import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Alert, FlatList, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { supabase } from '../../../services/supabase'
 import useAuthStore from '../../../stores/authStore'
 import useEstimateStore from '../../../stores/estimateStore'
@@ -79,13 +79,30 @@ export default function CatalogScreen() {
     }
 
     async function handleAddProduct() {
-        if (!newProduct.name || !newProduct.price) return
+        // ✅ Validate name and price
+        if (!newProduct.name.trim() || !newProduct.price) {
+            Alert.alert('Missing Info', 'Please enter a product name and price.')
+            return
+        }
+
+        // ✅ Validate user is logged in
+        if (!user?.id) {
+            Alert.alert('Not Logged In', 'You must be logged in to add products.')
+            return
+        }
+
+        // ✅ Validate price is a positive number
+        const price = Number(newProduct.price)
+        if (isNaN(price) || price <= 0) {
+            Alert.alert('Invalid Price', 'Please enter a valid positive price.')
+            return
+        }
 
         const { data, error } = await supabase
             .from('products')
             .insert([{
-                name: newProduct.name,
-                price: Number(newProduct.price),
+                name: newProduct.name.trim(),
+                price: price,
                 unit: newProduct.unit,
                 category: newProduct.category,
                 user_id: user.id,
@@ -94,7 +111,8 @@ export default function CatalogScreen() {
 
         if (error) {
             console.log('Error adding product:', error.message)
-            alert('Failed to add product')
+            // ✅ Alert.alert instead of alert()
+            Alert.alert('Error', 'Failed to add product. Please try again.')
             return
         }
 
@@ -112,8 +130,13 @@ export default function CatalogScreen() {
     }
 
     function startCatalogSearch() {
+        // ✅ Guard: mic only works on web
+        if (Platform.OS !== 'web') {
+            Alert.alert('Not Available', 'Voice search is only available in the web version for now.')
+            return
+        }
         if (typeof window === 'undefined' || !window.webkitSpeechRecognition) {
-            alert('Voice search only works in Chrome browser for now.')
+            Alert.alert('Not Supported', 'Voice search only works in Chrome browser.')
             return
         }
 
@@ -125,6 +148,10 @@ export default function CatalogScreen() {
         recognition.onresult = (event) => {
             const spokenText = event.results[0][0].transcript
             setSearch(spokenText)
+        }
+
+        recognition.onerror = () => {
+            Alert.alert('Error', 'Voice recognition failed. Please try again.')
         }
 
         recognition.start()
@@ -254,7 +281,6 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         paddingHorizontal: 14,
         height: 48,
-        shadowColor: '#000000',
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.05,
         shadowRadius: 8,

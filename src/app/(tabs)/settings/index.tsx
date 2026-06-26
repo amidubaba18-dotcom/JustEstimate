@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons'
 import { useEffect, useState } from 'react'
-import { Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { supabase } from '../../../services/supabase'
 import useAuthStore from '../../../stores/authStore'
 
@@ -22,9 +22,14 @@ export default function SettingsScreen() {
     }, [])
 
     async function fetchProfile() {
+        if (!user?.id) {
+            setLoading(false)
+            return
+        }
         const { data, error } = await supabase
             .from('business_profile')
             .select('*')
+            .eq('user_id', user.id)
             .order('created_at', { ascending: false })
             .limit(1)
 
@@ -41,19 +46,29 @@ export default function SettingsScreen() {
     }
 
     async function fetchEstimateCount() {
+        if (!user?.id) {
+            setEstimateCount(0)
+            return
+        }
         const { count, error } = await supabase
             .from('estimates')
             .select('*', { count: 'exact', head: true })
+            .eq('user_id', user.id)
 
         if (!error) setEstimateCount(count || 0)
     }
 
     async function handleSave() {
+        if (!user?.id) {
+            Alert.alert('Not Logged In', 'You must be logged in to save settings.')
+            return
+        }
+
         setSaving(true)
 
         const payload = {
-            business_name: businessName,
-            contact: contact,
+            business_name: businessName.trim(),
+            contact: contact.trim(),
             default_vat: Number(defaultVat) || 0,
         }
 
@@ -65,9 +80,9 @@ export default function SettingsScreen() {
                 .eq('user_id', user.id)
 
             if (error) {
-                alert('Failed to save settings')
+                Alert.alert('Error', 'Failed to save settings. Please try again.')
             } else {
-                alert('Settings saved!')
+                Alert.alert('Saved', 'Settings saved successfully!')
                 setIsEditing(false)
             }
         } else {
@@ -77,10 +92,10 @@ export default function SettingsScreen() {
                 .select()
 
             if (error) {
-                alert('Failed to save settings')
+                Alert.alert('Error', 'Failed to save settings. Please try again.')
             } else {
                 setProfileId(data[0].id)
-                alert('Settings saved!')
+                Alert.alert('Saved', 'Settings saved successfully!')
                 setIsEditing(false)
             }
         }
@@ -89,13 +104,19 @@ export default function SettingsScreen() {
     }
 
     function handleCancel() {
-        // Re-fetch to reset to saved values
         fetchProfile()
         setIsEditing(false)
     }
 
-    async function handleLogout() {
-        await signOut()
+    function handleLogout() {
+        Alert.alert(
+            'Log Out?',
+            'Are you sure you want to log out?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Log Out', style: 'destructive', onPress: signOut }
+            ]
+        )
     }
 
     if (loading) {

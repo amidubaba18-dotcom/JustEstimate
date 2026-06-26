@@ -17,7 +17,9 @@ function EstimateCard({ item, onPress, onLongPress }) {
         >
             <View style={styles.cardLeft}>
                 <View style={styles.avatar}>
-                    <Text style={styles.avatarText}>{item.client_name.charAt(0).toUpperCase()}</Text>
+                    <Text style={styles.avatarText}>
+                        {(item.client_name || '?').charAt(0).toUpperCase()}
+                    </Text>
                 </View>
                 <View style={styles.cardInfo}>
                     <Text style={styles.clientName} numberOfLines={1}>{item.client_name}</Text>
@@ -87,6 +89,7 @@ export default function HistoryScreen() {
         const { data, error } = await supabase
             .from('estimates')
             .select('*')
+            .eq('user_id', user?.id)
             .order('created_at', { ascending: false })
 
         if (error) {
@@ -103,6 +106,7 @@ export default function HistoryScreen() {
         const { data } = await supabase
             .from('business_profile')
             .select('*')
+            .eq('user_id', user?.id)
             .limit(1)
         if (data && data.length > 0) setBusinessProfile(data[0])
     }

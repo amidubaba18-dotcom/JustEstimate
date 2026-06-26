@@ -1,7 +1,6 @@
-
 import { Feather } from '@expo/vector-icons'
 import { useEffect, useState } from 'react'
-import { Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { supabase } from '../../../services/supabase'
 import useAuthStore from '../../../stores/authStore'
 import useEstimateStore from '../../../stores/estimateStore'
@@ -19,34 +18,33 @@ export default function EstimateScreen() {
     const addLaborLine = useEstimateStore(state => state.addLaborLine)
     const clearEstimate = useEstimateStore(state => state.clearEstimate)
     const addItem = useEstimateStore(state => state.addItem)
+    const updateItemField = useEstimateStore(state => state.updateItemField)
     const user = useAuthStore(state => state.user)
 
     const [businessProfile, setBusinessProfile] = useState(null)
     const [catalogProducts, setCatalogProducts] = useState([])
-    const [voiceText, setVoiceText] = useState('')
-    const [unmatched, setUnmatched] = useState([])
     const [isListening, setIsListening] = useState(false)
     const [showCustomForm, setShowCustomForm] = useState(false)
     const [customName, setCustomName] = useState('')
     const [customPrice, setCustomPrice] = useState('')
-    const updateItemField = useEstimateStore(state => state.updateItemField)
+    const [editingAmounts, setEditingAmounts] = useState({})
+    const [saving, setSaving] = useState(false)
 
     useEffect(() => {
-        fetchBusinessProfile()
-        fetchCatalogProducts()
+        loadData()
     }, [])
 
-    async function fetchCatalogProducts() {
-        const { data } = await supabase.from('products').select('*')
-        if (data) setCatalogProducts(data)
-    }
-
-    async function fetchBusinessProfile() {
-        const { data } = await supabase
-            .from('business_profile')
-            .select('*')
-            .limit(1)
-        if (data && data.length > 0) setBusinessProfile(data[0])
+    async function loadData() {
+        try {
+            const [{ data: products }, { data: profile }] = await Promise.all([
+                supabase.from('products').select('*'),
+                supabase.from('business_profile').select('*').eq('user_id', user?.id).limit(1)
+            ])
+            if (products) setCatalogProducts(products)
+            if (profile?.length > 0) setBusinessProfile(profile[0])
+        } catch (e) {
+            console.error('Failed to load data', e)
+        }
     }
 
     const itemsTotal = lineItems.reduce((sum, item) => {
@@ -60,11 +58,19 @@ export default function EstimateScreen() {
     const grandTotal = itemsTotal + laborTotal
 
     function handleAddCustomItem() {
-        if (!customName.trim() || !customPrice.trim()) return
+        if (!customName.trim() || !customPrice.trim()) {
+            Alert.alert('Missing Info', 'Please enter an item name and price.')
+            return
+        }
+        const price = Number(customPrice)
+        if (isNaN(price) || price <= 0) {
+            Alert.alert('Invalid Price', 'Please enter a valid positive price.')
+            return
+        }
         addItem({
-            id: 'custom_' + Date.now(),
+            id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             name: customName.trim(),
-            price: Number(customPrice) || 0,
+            price: price,
             qty: 1,
             unit: 'unit',
             isCustom: true,
@@ -75,12 +81,22 @@ export default function EstimateScreen() {
     }
 
     async function handleSave() {
-        if (!clientName) { alert('Please enter a client name'); return }
-        if (lineItems.length === 0 && laborTotal === 0) { alert('Please add at least one item'); return }
-        if (!user?.id) { alert('You must be logged in'); return }
+        if (!clientName.trim()) {
+            Alert.alert('Missing Info', 'Please enter a client name')
+            return
+        }
+        if (lineItems.length === 0 && laborTotal === 0) {
+            Alert.alert('Empty Estimate', 'Please add at least one item')
+            return
+        }
+        if (!user?.id) {
+            Alert.alert('Not Logged In', 'You must be logged in')
+            return
+        }
 
+        setSaving(true)
         const { error } = await supabase.from('estimates').insert([{
-            client_name: clientName,
+            client_name: clientName.trim(),
             line_items: lineItems,
             labor_items: laborItems,
             items_total: itemsTotal,
@@ -89,13 +105,21 @@ export default function EstimateScreen() {
             user_id: user.id,
         }])
 
-        if (error) { alert('Failed to save'); return }
-        alert(`Estimate saved! Total: GHS ${grandTotal.toFixed(2)}`)
+        if (error) {
+            setSaving(false)
+            Alert.alert('Error', 'Failed to save estimate. Please try again.')
+            return
+        }
+        setSaving(false)
+        Alert.alert('Saved', `Estimate saved! Total: GHS ${grandTotal.toFixed(2)}`)
         clearEstimate()
     }
 
     async function handleGeneratePdf() {
-        if (!clientName) { alert('Please enter a client name'); return }
+        if (!clientName.trim()) {
+            Alert.alert('Missing Info', 'Please enter a client name')
+            return
+        }
         await generateEstimatePdf({
             businessName: businessProfile?.business_name,
             contact: businessProfile?.contact,
@@ -106,22 +130,38 @@ export default function EstimateScreen() {
     function processVoiceText(text) {
         if (!text.trim()) return
         const result = parseVoiceEstimate(text, catalogProducts)
-        result.items.forEach(item => addItem(item))
+
+        result.items.forEach(item => {
+            addItem({
+                ...item,
+                id: item.id || `voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+            })
+        })
 
         if (result.laborAmount > 0) {
-            let targetLabor = laborItems[0]
-            if (!targetLabor) { addLaborLine(); targetLabor = useEstimateStore.getState().laborItems[0] }
-            if (targetLabor) updateLabor(targetLabor.id, String(result.laborAmount))
+            const currentLabor = useEstimateStore.getState().laborItems
+            let targetLabor = currentLabor[0]
+            if (!targetLabor) {
+                addLaborLine()
+                targetLabor = useEstimateStore.getState().laborItems[0]
+            }
+            if (targetLabor) {
+                updateLabor(targetLabor.id, String(result.laborAmount))
+            }
         }
 
-        setUnmatched(result.unmatched || [])
-        setVoiceText('')
-        if (result.items.length > 0) alert(`Added ${result.items.length} item(s)!`)
+        if (result.items.length > 0) {
+            Alert.alert('Voice Added', `Added ${result.items.length} item(s)!`)
+        }
     }
 
     function startListening() {
+        if (Platform.OS !== 'web') {
+            Alert.alert('Not Available', 'Voice input is only available in the web version for now.')
+            return
+        }
         if (typeof window === 'undefined' || !window.webkitSpeechRecognition) {
-            alert('Voice input only works in Chrome browser.')
+            Alert.alert('Not Supported', 'Voice input only works in Chrome browser.')
             return
         }
         setIsListening(true)
@@ -131,13 +171,53 @@ export default function EstimateScreen() {
         recognition.interimResults = false
         recognition.onresult = (event) => {
             const spokenText = event.results[0][0].transcript
-            setVoiceText(spokenText)
             processVoiceText(spokenText)
             setIsListening(false)
         }
-        recognition.onerror = () => setIsListening(false)
+        recognition.onerror = () => {
+            setIsListening(false)
+            Alert.alert('Error', 'Voice recognition failed. Please try again.')
+        }
         recognition.onend = () => setIsListening(false)
         recognition.start()
+    }
+
+    function getAmountDisplay(item) {
+        if (editingAmounts[item.id] !== undefined) {
+            return editingAmounts[item.id]
+        }
+        return String((Number(item.price) * Number(item.qty || 1)).toFixed(2))
+    }
+
+    function handleAmountChange(itemId, text) {
+        setEditingAmounts(prev => ({ ...prev, [itemId]: text }))
+    }
+
+    function handleAmountBlur(item) {
+        const text = editingAmounts[item.id]
+        if (text === undefined) return
+
+        const total = Number(text) || 0
+        const qty = Number(item.qty) || 1
+        const newPrice = qty > 0 ? total / qty : 0
+
+        updateItemField(item.id, 'price', Number(newPrice.toFixed(2)))
+        setEditingAmounts(prev => {
+            const next = { ...prev }
+            delete next[item.id]
+            return next
+        })
+    }
+
+    function confirmClear() {
+        Alert.alert(
+            'Clear Estimate?',
+            'This will remove all items. This cannot be undone.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Clear', style: 'destructive', onPress: clearEstimate }
+            ]
+        )
     }
 
     return (
@@ -192,7 +272,7 @@ export default function EstimateScreen() {
                                 style={[styles.input, { width: 90, textAlign: 'center' }]}
                                 placeholder="Price"
                                 placeholderTextColor="#9CA3AF"
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={customPrice}
                                 onChangeText={setCustomPrice}
                             />
@@ -251,14 +331,10 @@ export default function EstimateScreen() {
 
                                     <TextInput
                                         style={styles.amountInput}
-                                        keyboardType="numeric"
-                                        value={String((Number(item.price) * Number(item.qty || 1)).toFixed(2))}
-                                        onChangeText={text => {
-                                            const total = Number(text) || 0
-                                            const qty = Number(item.qty) || 1
-                                            const newPrice = qty > 0 ? total / qty : 0
-                                            updateItemField(item.id, 'price', newPrice)
-                                        }}
+                                        keyboardType="decimal-pad"
+                                        value={getAmountDisplay(item)}
+                                        onChangeText={text => handleAmountChange(item.id, text)}
+                                        onBlur={() => handleAmountBlur(item)}
                                     />
 
                                     <TouchableOpacity onPress={() => removeItem(item.id)} style={styles.deleteBtn}>
@@ -284,7 +360,7 @@ export default function EstimateScreen() {
                                 style={styles.laborInput}
                                 placeholder="0.00"
                                 placeholderTextColor="#9CA3AF"
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={item.amount}
                                 onChangeText={amount => updateLabor(item.id, amount)}
                             />
@@ -315,12 +391,12 @@ export default function EstimateScreen() {
                 </View>
 
                 {/* ACTIONS */}
-                <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
+                <TouchableOpacity style={styles.saveButton} onPress={handleSave} disabled={saving}>
                     <Feather name="check" size={18} color="#1E3A5F" />
-                    <Text style={styles.saveButtonText}>Save Estimate</Text>
+                    <Text style={styles.saveButtonText}>{saving ? 'Saving...' : 'Save Estimate'}</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.clearButton} onPress={clearEstimate}>
+                <TouchableOpacity style={styles.clearButton} onPress={confirmClear}>
                     <Feather name="x" size={18} color="#EF4444" />
                     <Text style={styles.clearButtonText}>Clear</Text>
                 </TouchableOpacity>
@@ -333,7 +409,7 @@ export default function EstimateScreen() {
                 <View style={{ height: 90 }} />
             </ScrollView>
 
-            {/* FLOATING MIC - SHAZAM STYLE */}
+            {/* FLOATING MIC */}
             <TouchableOpacity
                 style={[styles.floatingMic, isListening && styles.floatingMicActive]}
                 onPress={startListening}
@@ -376,12 +452,13 @@ const styles = StyleSheet.create({
     headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
     headerSub: { fontSize: 12, color: '#F5A623', fontFamily: 'monospace' },
 
-    body: { padding: 12, gap: 10 },
+    body: { padding: 12 },
 
     section: {
         backgroundColor: '#FFFFFF',
         borderRadius: 16,
         padding: 14,
+        marginBottom: 10,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 1 },
         shadowOpacity: 0.04,
@@ -689,4 +766,3 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
 })
-
