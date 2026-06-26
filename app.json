@@ -8,7 +8,8 @@
     "scheme": "estimatepro",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "supportsTablet": true,
+      "icon": "./assets/images/icon.png"
     },
     "android": {
       "adaptiveIcon": {
@@ -17,7 +18,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
+      "package": "com.amidu.EstimatePro"
     },
     "web": {
       "output": "static",
@@ -35,12 +40,17 @@
           }
         }
       ],
-      "expo-sharing",
-      "@react-native-voice/voice"
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "8d913e25-faac-4991-8ed6-41ea7b80984c"
+      }
     }
   }
 }
