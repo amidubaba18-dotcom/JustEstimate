@@ -1,8 +1,33 @@
 import { Feather } from '@expo/vector-icons'
-import { Tabs } from 'expo-router'
-import { Platform } from 'react-native'
+import { Tabs, usePathname, useRouter } from 'expo-router'
+import { useEffect } from 'react'
+import { BackHandler, Platform } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+
+const TAB_BAR_CONTENT_HEIGHT = 56
 
 export default function TabLayout() {
+    const router = useRouter()
+    const pathname = usePathname()
+    const insets = useSafeAreaInsets()
+    const isAndroid = Platform.OS === 'android'
+    const tabBarBottomPadding = isAndroid
+        ? Math.max(insets.bottom, 10) + 6
+        : Math.max(insets.bottom, 20)
+    const tabBarHeight = TAB_BAR_CONTENT_HEIGHT + tabBarBottomPadding
+
+    useEffect(() => {
+        if (Platform.OS === 'web') return
+
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (pathname.includes('catalog')) return false
+            router.navigate('/(tabs)/catalog')
+            return true
+        })
+
+        return () => sub.remove()
+    }, [pathname, router])
+
     return (
         <Tabs
             screenOptions={{
@@ -11,8 +36,8 @@ export default function TabLayout() {
                     backgroundColor: '#1E3A5F',
                     borderTopColor: '#2D4E73',
                     borderTopWidth: 1,
-                    height: Platform.OS === 'ios' ? 84 : 64,
-                    paddingBottom: Platform.OS === 'ios' ? 28 : 8,
+                    height: tabBarHeight,
+                    paddingBottom: tabBarBottomPadding,
                     paddingTop: 8,
                     elevation: 8,
                     shadowColor: '#000',

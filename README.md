@@ -1,56 +1,60 @@
-# Welcome to your Expo app 👋
+# EstimatePro
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A local-only estimate builder for contractors built with **Expo (SDK 56)**, **React Native** and **expo-router**. Designed for plumbers and handymen in Ghana, with GHS pricing and a pre-loaded plumbing catalog.
+
+## Features
+
+- **Catalog** — 76 pre-loaded plumbing products across 7 categories (pipes, fittings, faucets, tanks, tools, cement/chemicals, accessories). Add, edit, delete products with photos, categories and units.
+- **Estimate builder** — pick items from the catalog, add custom items, edit quantities and line totals directly, add labor lines with editable descriptions, and optionally apply VAT.
+- **Voice input** — say things like "four pvc elbows" or "labor fifty" to add items and labor hands-free (Android / iOS).
+- **History** — every saved estimate is searchable, viewable, editable, and duplicable.
+- **Exports** — share any estimate as a PDF, image, or text summary (WhatsApp-friendly).
+- **Business profile** — store your business name, contact and a default VAT rate.
+
+## No backend
+
+Everything is stored locally on the device with AsyncStorage. No accounts, no cloud, no data leaves your phone.
+
+## Data & defaults
+
+On first launch the app seeds a default plumbing catalog, so new installs have products ready to use. In **Settings** you can:
+
+- See how many products and estimates are stored.
+- Restore the default catalog (removes custom products and edits).
+- Delete all saved estimates.
 
 ## Get started
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
 ```bash
-npm run reset-project
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Scan the QR code with the Expo Go app or press `a` for Android / `i` for iOS.
 
-### Other setup steps
+### Development build
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Voice input and image export rely on native modules, so use a development build:
 
-## Learn more
+```bash
+npx expo run:android
+npx expo run:ios
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+### Type checking
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npx tsc --noEmit
+```
 
-## Join the community
+## Project structure
 
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```
+src/
+  app/            expo-router screens (catalog, estimate, history, settings)
+  components/     shared UI (screen header, estimate image export)
+  constants/      default plumbing catalog
+  services/       AsyncStorage access (estimates, products, profile)
+  stores/         zustand state (estimate builder, app)
+  utils/          numbers, PDF/text export, voice parser, speech helpers
+```

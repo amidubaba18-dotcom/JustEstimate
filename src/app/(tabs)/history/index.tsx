@@ -1,12 +1,25 @@
 import { Feather } from '@expo/vector-icons'
-import AsyncStorage from '@react-native-async-storage/async-storage'
-import { useCallback, useEffect, useState } from 'react'
-import { Alert, FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
-import { supabase } from '../../../services/supabase'
-import useAuthStore from '../../../stores/authStore'
-import { generateEstimatePdf } from '../../../utils/generatePdf'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert, BackHandler, FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { ScreenHeader } from '../../../components/screen-header'
+import EstimateImage from '../../../components/estimate-image'
+import { addEstimate, deleteEstimate, getEstimates, getProfile, updateEstimate } from '../../../services/localStore'
+import useAppStore from '../../../stores/appStore'
+import type { Estimate, ExportData, LaborItem, LineItem } from '../../../types'
+import { showEstimateExportOptions } from '../../../utils/generatePdf'
+import { money, sanitizeQtyInput, toMoney, toNum, toQty } from '../../../utils/numbers'
 
-function EstimateCard({ item, onPress, onLongPress }) {
+function totalDueOf(item: Estimate) {
+    return toNum(item.total_due !== undefined ? item.total_due : item.grand_total, 0)
+}
+
+type EstimateCardProps = {
+    item: Estimate
+    onPress: (item: Estimate) => void
+    onLongPress?: (item: Estimate) => void
+}
+
+function EstimateCard({ item, onPress, onLongPress }: EstimateCardProps) {
     return (
         <TouchableOpacity
             style={styles.card}
@@ -33,7 +46,7 @@ function EstimateCard({ item, onPress, onLongPress }) {
                 </View>
             </View>
             <View style={styles.cardRight}>
-                <Text style={styles.total}>GHS {Number(item.grand_total).toFixed(2)}</Text>
+                <Text style={styles.total}>{money(totalDueOf(item))}</Text>
                 <Feather name="chevron-right" size={16} color="#9CA3AF" />
             </View>
         </TouchableOpacity>
@@ -41,83 +54,61 @@ function EstimateCard({ item, onPress, onLongPress }) {
 }
 
 export default function HistoryScreen() {
-    const [estimates, setEstimates] = useState([])
+    const [estimates, setEstimates] = useState<Estimate[]>([])
     const [loading, setLoading] = useState(true)
     const [refreshing, setRefreshing] = useState(false)
-    const [isOnline, setIsOnline] = useState(true)
-    const [selected, setSelected] = useState(null)
+    const [selected, setSelected] = useState<Estimate | null>(null)
     const [search, setSearch] = useState('')
     const [isEditing, setIsEditing] = useState(false)
-    const [businessProfile, setBusinessProfile] = useState(null)
+    const [businessProfile, setBusinessProfile] = useState<any>(null)
 
     const [editClientName, setEditClientName] = useState('')
-    const [editLineItems, setEditLineItems] = useState([])
-    const [editLaborItems, setEditLaborItems] = useState([])
+    const [editLineItems, setEditLineItems] = useState<LineItem[]>([])
+    const [editLaborItems, setEditLaborItems] = useState<LaborItem[]>([])
+    const [editUseVat, setEditUseVat] = useState(false)
+    const [editVatRate, setEditVatRate] = useState('')
+    const previewRef = useRef<any>(null)
 
-    const user = useAuthStore(state => state.user)
+    const user = useAppStore(state => state.user)
 
     useEffect(() => {
         loadData()
     }, [])
 
-    async function checkOnline() {
-        try {
-            await fetch('https://www.google.com/favicon.ico', { method: 'HEAD', mode: 'no-cors' })
-            return true
-        } catch {
+    useEffect(() => {
+        if (Platform.OS === 'web') return
+
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (isEditing) {
+                cancelEdit()
+                return true
+            }
+            if (selected) {
+                setSelected(null)
+                return true
+            }
             return false
-        }
-    }
+        })
+
+        return () => sub.remove()
+    }, [isEditing, selected])
 
     async function loadData() {
         setLoading(true)
-        const online = await checkOnline()
-        setIsOnline(online)
-
-        if (online) {
-            await fetchEstimates()
-            await fetchBusinessProfile()
-        } else {
-            const cached = await AsyncStorage.getItem('cached_estimates')
-            if (cached) setEstimates(JSON.parse(cached))
-            Alert.alert('Offline Mode', 'Showing cached estimates. Connect to sync.')
-        }
+        const [estimates, profile] = await Promise.all([getEstimates(), getProfile()])
+        setEstimates(estimates)
+        setBusinessProfile(profile)
         setLoading(false)
-    }
-
-    async function fetchEstimates() {
-        const { data, error } = await supabase
-            .from('estimates')
-            .select('*')
-            .eq('user_id', user?.id)
-            .order('created_at', { ascending: false })
-
-        if (error) {
-            console.log('Error fetching estimates:', error.message)
-            const cached = await AsyncStorage.getItem('cached_estimates')
-            if (cached) setEstimates(JSON.parse(cached))
-        } else {
-            setEstimates(data)
-            await AsyncStorage.setItem('cached_estimates', JSON.stringify(data))
-        }
-    }
-
-    async function fetchBusinessProfile() {
-        const { data } = await supabase
-            .from('business_profile')
-            .select('*')
-            .eq('user_id', user?.id)
-            .limit(1)
-        if (data && data.length > 0) setBusinessProfile(data[0])
     }
 
     const onRefresh = useCallback(async () => {
         setRefreshing(true)
-        await fetchEstimates()
+        const estimates = await getEstimates()
+        setEstimates(estimates)
         setRefreshing(false)
     }, [])
 
-    async function handleDeleteEstimate(item) {
+    async function handleDeleteEstimate(item: Estimate) {
         Alert.alert(
             'Delete Estimate',
             `Delete estimate for ${item.client_name}?`,
@@ -127,48 +118,36 @@ export default function HistoryScreen() {
                     text: 'Delete',
                     style: 'destructive',
                     onPress: async () => {
-                        const { error } = await supabase
-                            .from('estimates')
-                            .delete()
-                            .eq('id', item.id)
-
-                        if (error) {
-                            Alert.alert('Error', 'Failed to delete estimate')
-                        } else {
-                            await fetchEstimates()
-                            Alert.alert('Deleted', 'Estimate removed')
-                        }
+                        await deleteEstimate(item.id)
+                        if (selected?.id === item.id) setSelected(null)
+                        await onRefresh()
                     }
                 }
             ]
         )
     }
 
-    async function handleDuplicateEstimate(item) {
-        const { error } = await supabase
-            .from('estimates')
-            .insert([{
-                client_name: item.client_name + ' (Copy)',
-                line_items: item.line_items,
-                labor_items: item.labor_items,
-                items_total: item.items_total,
-                labor_total: item.labor_total,
-                grand_total: item.grand_total,
-                user_id: user.id,
-            }])
+    async function handleDuplicateEstimate(item: Estimate) {
+        await addEstimate({
+            client_name: item.client_name + ' (Copy)',
+            line_items: item.line_items,
+            labor_items: item.labor_items,
+            items_total: item.items_total,
+            labor_total: item.labor_total,
+            grand_total: item.grand_total,
+            vat_rate: item.vat_rate,
+            vat_amount: item.vat_amount,
+            total_due: item.total_due,
+        }, user?.id)
 
-        if (error) {
-            Alert.alert('Error', 'Failed to duplicate estimate')
-        } else {
-            await fetchEstimates()
-            Alert.alert('Duplicated', 'Estimate copied successfully')
-        }
+        await onRefresh()
+        Alert.alert('Duplicated', 'Estimate copied successfully')
     }
 
-    function showEstimateActions(item) {
+    function showEstimateActions(item: Estimate) {
         Alert.alert(
             item.client_name,
-            'GHS ' + Number(item.grand_total).toFixed(2),
+            money(totalDueOf(item)),
             [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Duplicate', onPress: () => handleDuplicateEstimate(item) },
@@ -177,10 +156,12 @@ export default function HistoryScreen() {
         )
     }
 
-    function enterEditMode(item) {
+    function enterEditMode(item: Estimate) {
         setEditClientName(item.client_name)
         setEditLineItems(item.line_items.map(it => ({ ...it })))
         setEditLaborItems(item.labor_items.map(it => ({ ...it })))
+        setEditUseVat(toNum(item.vat_amount, 0) > 0)
+        setEditVatRate(toNum(item.vat_rate, 0) > 0 ? String(item.vat_rate) : '')
         setIsEditing(true)
     }
 
@@ -189,78 +170,98 @@ export default function HistoryScreen() {
         setEditClientName('')
         setEditLineItems([])
         setEditLaborItems([])
+        setEditUseVat(false)
+        setEditVatRate('')
     }
 
     async function saveEdit() {
-        const itemsTotal = editLineItems.reduce((sum, it) =>
-            sum + (Number(it.price) * Number(it.qty || 1)), 0)
-        const laborTotal = editLaborItems.reduce((sum, it) =>
-            sum + Number(it.amount || 0), 0)
-        const grandTotal = itemsTotal + laborTotal
-
-        const { error } = await supabase
-            .from('estimates')
-            .update({
-                client_name: editClientName,
-                line_items: editLineItems,
-                labor_items: editLaborItems,
-                items_total: itemsTotal,
-                labor_total: laborTotal,
-                grand_total: grandTotal,
-            })
-            .eq('id', selected.id)
-
-        if (error) {
-            Alert.alert('Error', 'Failed to update estimate')
+        if (!editClientName.trim()) {
+            Alert.alert('Missing Info', 'Please enter a client name')
             return
         }
+        const itemsTotal = editLineItems.reduce((sum, it) =>
+            sum + (toMoney(it.price) * toQty(it.qty)), 0)
+        const laborTotal = editLaborItems.reduce((sum, it) =>
+            sum + toMoney(it.amount), 0)
+        const subtotal = itemsTotal + laborTotal
+        const vatPercent = editUseVat ? toNum(editVatRate, 0) : 0
+        const vatAmount = vatPercent > 0 ? Math.round(subtotal * vatPercent) / 100 : 0
+        const totalDue = subtotal + vatAmount
 
-        setSelected(prev => ({
-            ...prev,
-            client_name: editClientName,
+        if (!selected) return
+
+        const updated = await updateEstimate(selected.id, {
+            client_name: editClientName.trim(),
             line_items: editLineItems,
             labor_items: editLaborItems,
             items_total: itemsTotal,
             labor_total: laborTotal,
-            grand_total: grandTotal,
-        }))
+            grand_total: subtotal,
+            vat_rate: vatPercent,
+            vat_amount: vatAmount,
+            total_due: totalDue,
+        })
 
-        await fetchEstimates()
+        if (!updated) {
+            Alert.alert('Error', 'Failed to update estimate')
+            return
+        }
+
+        setSelected(updated)
+        setEstimates(prev => {
+            const next = prev.map(e => e.id === updated.id ? updated : e)
+            return next
+        })
         setIsEditing(false)
         Alert.alert('Saved', 'Estimate updated successfully')
     }
 
-    async function handleGeneratePdf() {
+    function handleExport() {
         if (!selected) return
-        await generateEstimatePdf({
+
+        const exportData: ExportData = {
             businessName: businessProfile?.business_name,
             contact: businessProfile?.contact,
             clientName: selected.client_name,
             lineItems: selected.line_items,
             laborItems: selected.labor_items,
-            itemsTotal: Number(selected.items_total || 0),
-            laborTotal: Number(selected.labor_total || 0),
-            grandTotal: Number(selected.grand_total || 0),
+            itemsTotal: toNum(selected.items_total, 0),
+            laborTotal: toNum(selected.labor_total, 0),
+            grandTotal: toNum(selected.grand_total, 0),
+            vatRate: toNum(selected.vat_rate, 0),
+            vatAmount: toNum(selected.vat_amount, 0),
+            id: selected.id,
+            date: new Date(selected.created_at).toLocaleDateString('en-GB', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+            }),
+        }
+
+        showEstimateExportOptions(exportData, {
+            onImage: async () => {
+                await previewRef.current?.captureAndShare()
+            },
         })
     }
 
-    function updateEditQty(index, qty) {
+    function updateEditQty(index: number, qty: string) {
         setEditLineItems(prev => {
             const next = [...prev]
-            next[index] = { ...next[index], qty: Number(qty) || 1 }
+            next[index] = { ...next[index], qty: sanitizeQtyInput(qty) }
             return next
         })
     }
 
-    function updateEditPrice(index, price) {
+    function updateEditPrice(index: number, price: string) {
         setEditLineItems(prev => {
             const next = [...prev]
-            next[index] = { ...next[index], price: Number(price) || 0 }
+            next[index] = { ...next[index], price: toMoney(price) }
             return next
         })
     }
 
-    function updateEditName(index, name) {
+    function updateEditName(index: number, name: string) {
         setEditLineItems(prev => {
             const next = [...prev]
             next[index] = { ...next[index], name }
@@ -268,11 +269,11 @@ export default function HistoryScreen() {
         })
     }
 
-    function removeEditItem(index) {
+    function removeEditItem(index: number) {
         setEditLineItems(prev => prev.filter((_, i) => i !== index))
     }
 
-    function updateEditLabor(index, amount) {
+    function updateEditLabor(index: number, amount: string) {
         setEditLaborItems(prev => {
             const next = [...prev]
             next[index] = { ...next[index], amount }
@@ -280,7 +281,7 @@ export default function HistoryScreen() {
         })
     }
 
-    function removeEditLabor(index) {
+    function removeEditLabor(index: number) {
         setEditLaborItems(prev => prev.filter((_, i) => i !== index))
     }
 
@@ -293,17 +294,20 @@ export default function HistoryScreen() {
             id: 'item_' + Date.now(),
             name: 'New Item',
             price: 0,
-            qty: 1,
+            qty: '1',
             unit: 'unit',
             isCustom: true,
         }])
     }
 
     const editItemsTotal = editLineItems.reduce((sum, it) =>
-        sum + (Number(it.price) * Number(it.qty || 1)), 0)
+        sum + (toMoney(it.price) * toQty(it.qty)), 0)
     const editLaborTotal = editLaborItems.reduce((sum, it) =>
-        sum + Number(it.amount || 0), 0)
-    const editGrandTotal = editItemsTotal + editLaborTotal
+        sum + toMoney(it.amount), 0)
+    const editSubtotal = editItemsTotal + editLaborTotal
+    const editVatPercent = editUseVat ? toNum(editVatRate, 0) : 0
+    const editVatAmount = editVatPercent > 0 ? Math.round(editSubtotal * editVatPercent) / 100 : 0
+    const editTotalDue = editSubtotal + editVatAmount
 
     const filtered = estimates.filter(e =>
         e.client_name.toLowerCase().includes(search.toLowerCase())
@@ -312,9 +316,9 @@ export default function HistoryScreen() {
     if (loading) {
         return (
             <View style={styles.container}>
-                <View style={styles.header}>
+                <ScreenHeader>
                     <Text style={styles.headerTitle}>History</Text>
-                </View>
+                </ScreenHeader>
                 <View style={styles.loadingBox}>
                     <Feather name="loader" size={24} color="#1E3A5F" />
                     <Text style={styles.loadingText}>Loading...</Text>
@@ -327,7 +331,7 @@ export default function HistoryScreen() {
     if (selected && isEditing) {
         return (
             <View style={styles.container}>
-                <View style={styles.header}>
+                <ScreenHeader>
                     <TouchableOpacity onPress={cancelEdit} style={styles.backBtn}>
                         <Feather name="x" size={20} color="#EF4444" />
                     </TouchableOpacity>
@@ -335,9 +339,9 @@ export default function HistoryScreen() {
                     <TouchableOpacity onPress={saveEdit} style={styles.backBtn}>
                         <Feather name="check" size={20} color="#22C55E" />
                     </TouchableOpacity>
-                </View>
+                </ScreenHeader>
 
-                <ScrollView contentContainerStyle={styles.editBody} showsVerticalScrollIndicator={false}>
+                <ScrollView contentContainerStyle={styles.editBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                     <View style={styles.editSection}>
                         <View style={styles.sectionHeader}>
                             <Feather name="user" size={14} color="#1E3A5F" />
@@ -361,38 +365,53 @@ export default function HistoryScreen() {
                             </TouchableOpacity>
                         </View>
 
-                        {editLineItems.map((item, i) => (
-                            <View key={item.id || i} style={styles.editItemRow}>
-                                <View style={styles.editItemLeft}>
-                                    <TextInput
-                                        style={styles.editNameInput}
-                                        value={item.name}
-                                        onChangeText={text => updateEditName(i, text)}
-                                        placeholder="Item name"
-                                        placeholderTextColor="#9CA3AF"
-                                    />
-                                    <View style={styles.editPriceRow}>
-                                        <Text style={styles.editLabel}>Qty:</Text>
+                        {editLineItems.map((item, i) => {
+                            const lineTotal = toMoney(item.price) * toQty(item.qty)
+                            return (
+                                <View key={item.id || i} style={styles.editItemCard}>
+                                    <View style={styles.editItemHeader}>
                                         <TextInput
-                                            style={styles.editQtyInput}
-                                            keyboardType="numeric"
-                                            value={String(item.qty || 1)}
-                                            onChangeText={text => updateEditQty(i, text)}
+                                            style={styles.editNameInput}
+                                            value={item.name}
+                                            onChangeText={text => updateEditName(i, text)}
+                                            placeholder="Item name"
+                                            placeholderTextColor="#9CA3AF"
                                         />
-                                        <Text style={styles.editLabel}>Price:</Text>
-                                        <TextInput
-                                            style={styles.editPriceInput}
-                                            keyboardType="numeric"
-                                            value={String(item.price || 0)}
-                                            onChangeText={text => updateEditPrice(i, text)}
-                                        />
+                                        <TouchableOpacity onPress={() => removeEditItem(i)} style={styles.editDelete}>
+                                            <Feather name="trash-2" size={16} color="#EF4444" />
+                                        </TouchableOpacity>
+                                    </View>
+                                    <View style={styles.editFieldsRow}>
+                                        <View style={styles.editField}>
+                                            <Text style={styles.editFieldLabel}>Qty</Text>
+                                            <TextInput
+                                                style={styles.editFieldInput}
+                                                keyboardType="numeric"
+                                                value={String(item.qty ?? '')}
+                                                onChangeText={text => updateEditQty(i, text)}
+                                            />
+                                        </View>
+                                        <View style={[styles.editField, styles.editFieldWide]}>
+                                            <Text style={styles.editFieldLabel}>Unit (GHS)</Text>
+                                            <TextInput
+                                                style={[styles.editFieldInput, styles.editPriceField]}
+                                                keyboardType="decimal-pad"
+                                                value={String(item.price ?? '')}
+                                                onChangeText={text => updateEditPrice(i, text)}
+                                            />
+                                        </View>
+                                        <View style={styles.editField}>
+                                            <Text style={styles.editFieldLabel}>Total</Text>
+                                            <View style={styles.editTotalBadge}>
+                                                <Text style={styles.editTotalText} numberOfLines={1} adjustsFontSizeToFit>
+                                                    {lineTotal.toFixed(2)}
+                                                </Text>
+                                            </View>
+                                        </View>
                                     </View>
                                 </View>
-                                <TouchableOpacity onPress={() => removeEditItem(i)} style={styles.editDelete}>
-                                    <Feather name="trash-2" size={16} color="#EF4444" />
-                                </TouchableOpacity>
-                            </View>
-                        ))}
+                            )
+                        })}
                     </View>
 
                     <View style={styles.editSection}>
@@ -405,9 +424,9 @@ export default function HistoryScreen() {
                         </View>
 
                         {editLaborItems.map((item, i) => (
-                            <View key={item.id || i} style={styles.editLaborRow}>
+                            <View key={item.id || i} style={styles.editLaborCard}>
                                 <TextInput
-                                    style={[styles.input, { flex: 1 }]}
+                                    style={[styles.input, styles.editLaborDesc]}
                                     value={item.description}
                                     onChangeText={text => {
                                         setEditLaborItems(prev => {
@@ -419,14 +438,17 @@ export default function HistoryScreen() {
                                     placeholder="Description"
                                     placeholderTextColor="#9CA3AF"
                                 />
-                                <TextInput
-                                    style={[styles.input, { width: 90, textAlign: 'right' }]}
-                                    keyboardType="numeric"
-                                    value={item.amount}
-                                    onChangeText={text => updateEditLabor(i, text)}
-                                    placeholder="0.00"
-                                    placeholderTextColor="#9CA3AF"
-                                />
+                                <View style={styles.editLaborAmountWrap}>
+                                    <Text style={styles.editFieldLabel}>GHS</Text>
+                                    <TextInput
+                                        style={styles.editLaborAmount}
+                                        keyboardType="decimal-pad"
+                                        value={String(item.amount ?? '')}
+                                        onChangeText={text => updateEditLabor(i, text)}
+                                        placeholder="0.00"
+                                        placeholderTextColor="#9CA3AF"
+                                    />
+                                </View>
                                 <TouchableOpacity onPress={() => removeEditLabor(i)} style={styles.editDelete}>
                                     <Feather name="trash-2" size={16} color="#EF4444" />
                                 </TouchableOpacity>
@@ -437,16 +459,42 @@ export default function HistoryScreen() {
                     <View style={styles.summaryCard}>
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Materials</Text>
-                            <Text style={styles.summaryValue}>GHS {editItemsTotal.toFixed(2)}</Text>
+                            <Text style={styles.summaryValue}>{money(editItemsTotal)}</Text>
                         </View>
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Labor</Text>
-                            <Text style={styles.summaryValue}>GHS {editLaborTotal.toFixed(2)}</Text>
+                            <Text style={styles.summaryValue}>{money(editLaborTotal)}</Text>
+                        </View>
+                        <View style={styles.summaryRow}>
+                            <View style={styles.vatRowLeft}>
+                                <Feather name="percent" size={14} color="#F5A623" />
+                                <Text style={styles.summaryLabel}>VAT</Text>
+                                <Switch
+                                    value={editUseVat}
+                                    onValueChange={setEditUseVat}
+                                    trackColor={{ false: '#334155', true: '#F5A623' }}
+                                    thumbColor="#FFFFFF"
+                                    style={{ transform: [{ scaleX: 0.75 }, { scaleY: 0.75 }] }}
+                                />
+                                {editUseVat && (
+                                    <View style={styles.vatInputWrap}>
+                                        <TextInput
+                                            style={styles.vatInput}
+                                            keyboardType="decimal-pad"
+                                            value={editVatRate}
+                                            onChangeText={t => setEditVatRate(t.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
+                                            maxLength={4}
+                                        />
+                                        <Text style={styles.vatPct}>%</Text>
+                                    </View>
+                                )}
+                            </View>
+                            <Text style={styles.summaryValue}>{money(editVatAmount)}</Text>
                         </View>
                         <View style={styles.divider} />
                         <View style={styles.summaryRow}>
                             <Text style={styles.totalLabel}>Total</Text>
-                            <Text style={styles.totalValue}>GHS {editGrandTotal.toFixed(2)}</Text>
+                            <Text style={styles.totalValue}>{money(editTotalDue)}</Text>
                         </View>
                     </View>
 
@@ -458,17 +506,23 @@ export default function HistoryScreen() {
 
     // ── DETAIL VIEW ──
     if (selected) {
+        const vatAmount = toNum(selected.vat_amount, 0)
         return (
             <View style={styles.container}>
-                <View style={styles.header}>
+                <ScreenHeader>
                     <TouchableOpacity onPress={() => setSelected(null)} style={styles.backBtn}>
                         <Feather name="arrow-left" size={20} color="#F5A623" />
                     </TouchableOpacity>
                     <Text style={styles.headerTitleDetail} numberOfLines={1}>{selected.client_name}</Text>
-                    <TouchableOpacity onPress={() => enterEditMode(selected)} style={styles.backBtn}>
-                        <Feather name="edit-2" size={18} color="#F5A623" />
-                    </TouchableOpacity>
-                </View>
+                    <View style={styles.headerActions}>
+                        <TouchableOpacity onPress={() => enterEditMode(selected)} style={styles.backBtn}>
+                            <Feather name="edit-2" size={18} color="#F5A623" />
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => handleDeleteEstimate(selected)} style={styles.backBtn}>
+                            <Feather name="trash-2" size={18} color="#EF4444" />
+                        </TouchableOpacity>
+                    </View>
+                </ScreenHeader>
 
                 <View style={styles.detailMeta}>
                     <View style={styles.metaItem}>
@@ -496,14 +550,14 @@ export default function HistoryScreen() {
                         {selected.line_items.length === 0 ? (
                             <Text style={styles.emptyDetail}>No materials</Text>
                         ) : (
-                            selected.line_items.map((item, i) => (
-                                <View key={i} style={styles.detailRow}>
+                            selected.line_items.map((item: LineItem, i: number) => (
+                                <View key={item.id || i} style={styles.detailRow}>
                                     <View style={styles.detailLeft}>
                                         <Text style={styles.detailName} numberOfLines={1}>{item.name}</Text>
-                                        <Text style={styles.detailQty}>{item.qty || 1} x GHS {Number(item.price).toFixed(2)}</Text>
+                                        <Text style={styles.detailQty}>{toQty(item.qty)} x {money(toMoney(item.price))}</Text>
                                     </View>
                                     <Text style={styles.detailValue}>
-                                        GHS {(Number(item.price) * Number(item.qty || 1)).toFixed(2)}
+                                        {money(toMoney(item.price) * toQty(item.qty))}
                                     </Text>
                                 </View>
                             ))
@@ -518,10 +572,10 @@ export default function HistoryScreen() {
                         {selected.labor_items.length === 0 ? (
                             <Text style={styles.emptyDetail}>No labor charges</Text>
                         ) : (
-                            selected.labor_items.map((item, i) => (
-                                <View key={i} style={styles.detailRow}>
+                            selected.labor_items.map((item: LaborItem, i: number) => (
+                                <View key={item.id || i} style={styles.detailRow}>
                                     <Text style={styles.detailName} numberOfLines={1}>{item.description}</Text>
-                                    <Text style={styles.detailValue}>GHS {Number(item.amount || 0).toFixed(2)}</Text>
+                                    <Text style={styles.detailValue}>{money(toMoney(item.amount))}</Text>
                                 </View>
                             ))
                         )}
@@ -530,26 +584,54 @@ export default function HistoryScreen() {
                     <View style={styles.summaryCard}>
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Materials</Text>
-                            <Text style={styles.summaryValue}>GHS {Number(selected.items_total || 0).toFixed(2)}</Text>
+                            <Text style={styles.summaryValue}>{money(toNum(selected.items_total, 0))}</Text>
                         </View>
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Labor</Text>
-                            <Text style={styles.summaryValue}>GHS {Number(selected.labor_total || 0).toFixed(2)}</Text>
+                            <Text style={styles.summaryValue}>{money(toNum(selected.labor_total, 0))}</Text>
                         </View>
+                        {vatAmount > 0 && (
+                            <View style={styles.summaryRow}>
+                                <Text style={styles.summaryLabel}>VAT ({toNum(selected.vat_rate, 0)}%)</Text>
+                                <Text style={styles.summaryValue}>{money(vatAmount)}</Text>
+                            </View>
+                        )}
                         <View style={styles.divider} />
                         <View style={styles.summaryRow}>
                             <Text style={styles.totalLabel}>Total</Text>
-                            <Text style={styles.totalValue}>GHS {Number(selected.grand_total || 0).toFixed(2)}</Text>
+                            <Text style={styles.totalValue}>{money(totalDueOf(selected))}</Text>
                         </View>
                     </View>
 
-                    <TouchableOpacity style={styles.pdfButton} onPress={handleGeneratePdf}>
-                        <Feather name="file-text" size={18} color="#F5A623" />
-                        <Text style={styles.pdfButtonText}>Generate PDF</Text>
+                    <TouchableOpacity style={styles.pdfButton} onPress={handleExport}>
+                        <Feather name="share-2" size={18} color="#F5A623" />
+                        <Text style={styles.pdfButtonText}>Export Estimate</Text>
                     </TouchableOpacity>
 
                     <View style={{ height: 40 }} />
                 </ScrollView>
+
+                <EstimateImage
+                    ref={previewRef}
+                    data={{
+                        businessName: businessProfile?.business_name,
+                        contact: businessProfile?.contact,
+                        clientName: selected.client_name,
+                        lineItems: selected.line_items,
+                        laborItems: selected.labor_items,
+                        itemsTotal: toNum(selected.items_total, 0),
+                        laborTotal: toNum(selected.labor_total, 0),
+                        grandTotal: toNum(selected.grand_total, 0),
+                        vatRate: toNum(selected.vat_rate, 0),
+                        vatAmount,
+                        id: selected.id,
+                        date: new Date(selected.created_at).toLocaleDateString('en-GB', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                        }),
+                    }}
+                />
             </View>
         )
     }
@@ -557,18 +639,10 @@ export default function HistoryScreen() {
     // ── LIST VIEW ──
     return (
         <View style={styles.container}>
-            <View style={styles.header}>
+            <ScreenHeader>
                 <Text style={styles.headerTitle}>History</Text>
-                <View style={styles.headerRight}>
-                    {!isOnline && (
-                        <View style={styles.offlineBadge}>
-                            <Feather name="wifi-off" size={12} color="#EF4444" />
-                            <Text style={styles.offlineText}>Offline</Text>
-                        </View>
-                    )}
-                    <Text style={styles.headerCount}>{filtered.length} saved</Text>
-                </View>
-            </View>
+                <Text style={styles.headerCount}>{filtered.length} saved</Text>
+            </ScreenHeader>
 
             <View style={styles.searchWrap}>
                 <View style={styles.searchBar}>
@@ -629,39 +703,11 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F3F4F6' },
 
-    header: {
-        backgroundColor: '#1E3A5F',
-        paddingTop: Platform.OS === 'ios' ? 48 : 16,
-        paddingBottom: 16,
-        paddingHorizontal: 16,
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
     headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
     headerCount: { fontSize: 12, color: '#F5A623', fontWeight: '600' },
     headerTitleDetail: { fontSize: 16, fontWeight: '700', color: '#FFFFFF', flex: 1, textAlign: 'center' },
     backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-
-    headerRight: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-    },
-    offlineBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        backgroundColor: '#FEE2E2',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 10,
-    },
-    offlineText: {
-        fontSize: 10,
-        color: '#EF4444',
-        fontWeight: '600',
-    },
+    headerActions: { flexDirection: 'row', alignItems: 'center' },
 
     searchWrap: { padding: 12, paddingBottom: 4 },
     searchBar: {
@@ -779,6 +825,25 @@ const styles = StyleSheet.create({
     summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     summaryLabel: { color: '#94A3B8', fontSize: 13 },
     summaryValue: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
+    vatRowLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    vatInputWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#2D4E73',
+        borderRadius: 8,
+        paddingHorizontal: 8,
+        marginLeft: 2,
+    },
+    vatInput: {
+        width: 30,
+        color: '#F5A623',
+        fontWeight: '700',
+        fontSize: 12,
+        textAlign: 'right',
+        paddingVertical: 4,
+        paddingHorizontal: 0,
+    },
+    vatPct: { color: '#94A3B8', fontSize: 11 },
     divider: { height: 1, backgroundColor: '#2D4E73', marginVertical: 4 },
     totalLabel: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
     totalValue: { color: '#F5A623', fontSize: 20, fontWeight: '800' },
@@ -823,7 +888,81 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    editItemRow: {
+    editItemCard: {
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#F3F4F6',
+        gap: 10,
+    },
+    editItemHeader: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+    },
+    editNameInput: {
+        flex: 1,
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#1E3A5F',
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        backgroundColor: '#FAFAFA',
+    },
+    editFieldsRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    editField: {
+        flex: 1,
+        gap: 4,
+    },
+    editFieldWide: {
+        flex: 2,
+    },
+    editFieldLabel: {
+        fontSize: 10,
+        color: '#9CA3AF',
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+    },
+    editFieldInput: {
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 10,
+        textAlign: 'center',
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#1E3A5F',
+        backgroundColor: '#FAFAFA',
+        minHeight: 42,
+    },
+    editPriceField: {
+        textAlign: 'right',
+        backgroundColor: '#FEF3C7',
+        borderColor: '#FDE68A',
+    },
+    editTotalBadge: {
+        backgroundColor: '#1E3A5F',
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 10,
+        minHeight: 42,
+        justifyContent: 'center',
+        alignItems: 'flex-end',
+    },
+    editTotalText: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: '#F5A623',
+    },
+    editDelete: { padding: 8, alignSelf: 'center' },
+    editLaborCard: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: 10,
@@ -831,53 +970,31 @@ const styles = StyleSheet.create({
         borderBottomColor: '#F3F4F6',
         gap: 8,
     },
-    editItemLeft: { flex: 1, minWidth: 0 },
-    editNameInput: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#1E3A5F',
-        borderBottomWidth: 1,
-        borderBottomColor: '#F5A623',
-        paddingVertical: 4,
-        marginBottom: 6,
+    editLaborDesc: {
+        flex: 1,
+        minWidth: 0,
     },
-    editPriceRow: {
+    editLaborAmountWrap: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-    },
-    editLabel: { fontSize: 11, color: '#9CA3AF', fontWeight: '500' },
-    editQtyInput: {
-        width: 44,
-        borderWidth: 1,
-        borderColor: '#E5E7EB',
-        borderRadius: 6,
-        padding: 4,
-        textAlign: 'center',
-        fontSize: 13,
-        fontWeight: '700',
-        color: '#1E3A5F',
-        backgroundColor: '#FAFAFA',
-    },
-    editPriceInput: {
-        width: 70,
-        borderWidth: 1,
-        borderColor: '#E5E7EB',
-        borderRadius: 6,
-        padding: 4,
-        textAlign: 'right',
-        fontSize: 13,
-        fontWeight: '700',
-        color: '#1E3A5F',
         backgroundColor: '#FEF3C7',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#FDE68A',
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        minWidth: 110,
+        maxWidth: 140,
+        gap: 4,
+        minHeight: 42,
     },
-    editDelete: { padding: 4 },
-    editLaborRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 8,
-        borderBottomWidth: 1,
-        borderBottomColor: '#F3F4F6',
-        gap: 8,
+    editLaborAmount: {
+        flex: 1,
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#1E3A5F',
+        textAlign: 'right',
+        paddingVertical: 4,
+        minWidth: 0,
     },
 })

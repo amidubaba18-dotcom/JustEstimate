@@ -1,69 +1,34 @@
 import { Feather } from '@expo/vector-icons'
 import { useEffect, useState } from 'react'
-import { Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
-import { supabase } from '../../../services/supabase'
-import useAuthStore from '../../../stores/authStore'
+import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { ScreenHeader } from '../../../components/screen-header'
+import { deleteAllEstimates, getEstimates, getProducts, getProfile, restoreDefaultCatalog, saveProfile } from '../../../services/localStore'
 
 export default function SettingsScreen() {
     const [businessName, setBusinessName] = useState('')
     const [contact, setContact] = useState('')
     const [defaultVat, setDefaultVat] = useState('')
     const [loading, setLoading] = useState(true)
-    const [profileId, setProfileId] = useState(null)
     const [saving, setSaving] = useState(false)
     const [estimateCount, setEstimateCount] = useState(0)
+    const [productCount, setProductCount] = useState(0)
     const [isEditing, setIsEditing] = useState(false)
-    const signOut = useAuthStore(state => state.signOut)
-    const user = useAuthStore(state => state.user)
 
     useEffect(() => {
-        fetchProfile()
-        fetchEstimateCount()
+        loadSettings()
     }, [])
 
-    async function fetchProfile() {
-        if (!user?.id) {
-            setLoading(false)
-            return
-        }
-        const { data, error } = await supabase
-            .from('business_profile')
-            .select('*')
-            .eq('user_id', user.id)
-            .order('created_at', { ascending: false })
-            .limit(1)
-
-        if (error) {
-            console.log('Error fetching profile:', error.message)
-        } else if (data && data.length > 0) {
-            const profile = data[0]
-            setProfileId(profile.id)
-            setBusinessName(profile.business_name || '')
-            setContact(profile.contact || '')
-            setDefaultVat(profile.default_vat ? String(profile.default_vat) : '')
-        }
+    async function loadSettings() {
+        const [profile, estimates, products] = await Promise.all([getProfile(), getEstimates(), getProducts()])
+        setBusinessName(profile?.business_name || '')
+        setContact(profile?.contact || '')
+        setDefaultVat(profile?.default_vat ? String(profile.default_vat) : '')
+        setEstimateCount(estimates.length)
+        setProductCount(products.length)
         setLoading(false)
     }
 
-    async function fetchEstimateCount() {
-        if (!user?.id) {
-            setEstimateCount(0)
-            return
-        }
-        const { count, error } = await supabase
-            .from('estimates')
-            .select('*', { count: 'exact', head: true })
-            .eq('user_id', user.id)
-
-        if (!error) setEstimateCount(count || 0)
-    }
-
     async function handleSave() {
-        if (!user?.id) {
-            Alert.alert('Not Logged In', 'You must be logged in to save settings.')
-            return
-        }
-
         setSaving(true)
 
         const payload = {
@@ -72,59 +37,72 @@ export default function SettingsScreen() {
             default_vat: Number(defaultVat) || 0,
         }
 
-        if (profileId) {
-            const { error } = await supabase
-                .from('business_profile')
-                .update(payload)
-                .eq('id', profileId)
-                .eq('user_id', user.id)
-
-            if (error) {
-                Alert.alert('Error', 'Failed to save settings. Please try again.')
-            } else {
-                Alert.alert('Saved', 'Settings saved successfully!')
-                setIsEditing(false)
-            }
-        } else {
-            const { data, error } = await supabase
-                .from('business_profile')
-                .insert([{ ...payload, user_id: user.id }])
-                .select()
-
-            if (error) {
-                Alert.alert('Error', 'Failed to save settings. Please try again.')
-            } else {
-                setProfileId(data[0].id)
-                Alert.alert('Saved', 'Settings saved successfully!')
-                setIsEditing(false)
-            }
-        }
+        await saveProfile(payload)
 
         setSaving(false)
-    }
-
-    function handleCancel() {
-        fetchProfile()
+        Alert.alert('Saved', 'Settings saved successfully!')
         setIsEditing(false)
     }
 
-    function handleLogout() {
+    function handleCancel() {
+        loadSettings()
+        setIsEditing(false)
+    }
+
+    function handleRestoreCatalog() {
         Alert.alert(
-            'Log Out?',
-            'Are you sure you want to log out?',
+            'Restore default catalog?',
+            'All custom products and edits will be replaced with the default plumber catalog. This cannot be undone.',
             [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Log Out', style: 'destructive', onPress: signOut }
-            ]
+                {
+                    text: 'Restore',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            const seeded = await restoreDefaultCatalog()
+                            setProductCount(seeded.length)
+                            Alert.alert('Restored', `Default catalog restored (${seeded.length} products).`)
+                        } catch (e) {
+                            console.error('Failed to restore catalog', e)
+                            Alert.alert('Error', 'Could not restore the default catalog.')
+                        }
+                    }
+                },
+            ],
+        )
+    }
+
+    function handleDeleteAllEstimates() {
+        Alert.alert(
+            'Delete all estimates?',
+            'Every saved estimate will be permanently removed from this device. This cannot be undone.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete All',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await deleteAllEstimates()
+                            setEstimateCount(0)
+                            Alert.alert('Deleted', 'All estimates have been removed.')
+                        } catch (e) {
+                            console.error('Failed to delete estimates', e)
+                            Alert.alert('Error', 'Could not delete estimates.')
+                        }
+                    }
+                },
+            ],
         )
     }
 
     if (loading) {
         return (
             <View style={styles.container}>
-                <View style={styles.header}>
+                <ScreenHeader>
                     <Text style={styles.headerTitle}>Settings</Text>
-                </View>
+                </ScreenHeader>
                 <View style={styles.loadingBox}>
                     <Feather name="loader" size={24} color="#1E3A5F" />
                     <Text style={styles.loadingText}>Loading...</Text>
@@ -135,9 +113,9 @@ export default function SettingsScreen() {
 
     return (
         <View style={styles.container}>
-            <View style={styles.header}>
+            <ScreenHeader>
                 <Text style={styles.headerTitle}>Settings</Text>
-            </View>
+            </ScreenHeader>
 
             <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
 
@@ -145,7 +123,7 @@ export default function SettingsScreen() {
                 <View style={styles.userCard}>
                     <View style={styles.userAvatar}>
                         <Text style={styles.userAvatarText}>
-                            {(businessName || user?.email || 'U').charAt(0).toUpperCase()}
+                            {(businessName || 'E').charAt(0).toUpperCase()}
                         </Text>
                     </View>
                     <View style={styles.userInfo}>
@@ -153,7 +131,7 @@ export default function SettingsScreen() {
                             {businessName || 'Your Business'}
                         </Text>
                         <Text style={styles.userEmail} numberOfLines={1}>
-                            {user?.email || 'No email'}
+                            Stored on this device
                         </Text>
                     </View>
                 </View>
@@ -167,7 +145,7 @@ export default function SettingsScreen() {
                     </View>
                     <View style={styles.statBox}>
                         <Feather name="box" size={18} color="#1E3A5F" />
-                        <Text style={styles.statValue}>—</Text>
+                        <Text style={styles.statValue}>{productCount}</Text>
                         <Text style={styles.statLabel}>Products</Text>
                     </View>
                 </View>
@@ -263,15 +241,31 @@ export default function SettingsScreen() {
                     )}
                 </View>
 
-                {/* Logout */}
-                <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-                    <Feather name="log-out" size={18} color="#EF4444" />
-                    <Text style={styles.logoutButtonText}>Log Out</Text>
-                </TouchableOpacity>
+                {/* Data Management */}
+                <View style={styles.section}>
+                    <View style={styles.sectionHeader}>
+                        <Feather name="database" size={14} color="#1E3A5F" />
+                        <Text style={styles.sectionTitle}>Data Management</Text>
+                    </View>
+                    <TouchableOpacity style={styles.dangerButton} onPress={handleRestoreCatalog}>
+                        <Feather name="rotate-ccw" size={16} color="#1E3A5F" />
+                        <View style={styles.dangerTextWrap}>
+                            <Text style={styles.dangerTitle}>Restore default catalog</Text>
+                            <Text style={styles.dangerSub}>Replace products with the default plumber catalog</Text>
+                        </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.dangerButton} onPress={handleDeleteAllEstimates}>
+                        <Feather name="trash-2" size={16} color="#EF4444" />
+                        <View style={styles.dangerTextWrap}>
+                            <Text style={[styles.dangerTitle, { color: '#EF4444' }]}>Delete all estimates</Text>
+                            <Text style={styles.dangerSub}>Permanently remove every saved estimate</Text>
+                        </View>
+                    </TouchableOpacity>
+                </View>
 
                 {/* Footer */}
                 <View style={styles.footer}>
-                    <Text style={styles.footerText}>JustEstimate v1.0</Text>
+                    <Text style={styles.footerText}>EstimatePro v1.0</Text>
                     <Text style={styles.footerSub}>Built for contractors in Ghana</Text>
                 </View>
 
@@ -284,12 +278,6 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F3F4F6' },
 
-    header: {
-        backgroundColor: '#1E3A5F',
-        paddingTop: Platform.OS === 'ios' ? 48 : 16,
-        paddingBottom: 16,
-        paddingHorizontal: 16,
-    },
     headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
 
     loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
@@ -419,20 +407,20 @@ const styles = StyleSheet.create({
     },
     cancelButtonText: { color: '#6B7280', fontWeight: '700', fontSize: 15 },
 
-    // Logout
-    logoutButton: {
-        backgroundColor: '#FFFFFF',
-        padding: 14,
-        borderRadius: 12,
-        alignItems: 'center',
+    // Data Management
+    dangerButton: {
         flexDirection: 'row',
-        justifyContent: 'center',
-        gap: 8,
+        alignItems: 'center',
+        gap: 10,
+        padding: 12,
+        borderRadius: 12,
+        backgroundColor: '#FAFAFA',
         borderWidth: 1,
-        borderColor: '#FEE2E2',
-        marginTop: 4,
+        borderColor: '#E5E7EB',
     },
-    logoutButtonText: { color: '#EF4444', fontWeight: '700', fontSize: 15 },
+    dangerTextWrap: { flex: 1, minWidth: 0 },
+    dangerTitle: { fontSize: 13, fontWeight: '700', color: '#1E3A5F' },
+    dangerSub: { fontSize: 11, color: '#9CA3AF', marginTop: 2 },
 
     // Footer
     footer: {

@@ -2,16 +2,21 @@
   "expo": {
     "name": "EstimatePro",
     "slug": "EstimatePro",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "estimatepro",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "icon": "./assets/images/icon.png"
+      "icon": "./assets/images/icon.png",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "EstimatePro uses the microphone to add items and labor by voice.",
+        "NSPhotoLibraryUsageDescription": "EstimatePro needs photo access to attach images to catalog products."
+      }
     },
     "android": {
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -20,9 +25,12 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
-      "package": "com.amidu.EstimatePro"
+      "package": "com.amidu.estimatepro"
     },
     "web": {
       "output": "static",
@@ -33,7 +41,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#1E3A5F",
           "android": {
             "image": "./assets/images/splash-icon.png",
             "imageWidth": 76
@@ -42,7 +50,15 @@
       ],
       "expo-sharing",
       "expo-audio",
-      "expo-asset"
+      "expo-asset",
+      "expo-updates",
+      "expo-speech-recognition",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow EstimatePro to access your photos to add product images."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
@@ -53,6 +69,12 @@
       "eas": {
         "projectId": "8d913e25-faac-4991-8ed6-41ea7b80984c"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/8d913e25-faac-4991-8ed6-41ea7b80984c"
     }
   }
 }
